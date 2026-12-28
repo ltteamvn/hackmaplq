@@ -181,7 +181,9 @@ static void install_data_vtable_hook(void) {
             if (!g_uf_base) g_uf_base = find_unity_base();
             if (g_uf_base) {
                 uintptr_t klass = *reinterpret_cast<uintptr_t *>(g_uf_base + RVA_LVActorLinker_TypeInfo);
-                if (klass) {
+                // Uninitialized IL2CPP TypeInfo holds a 32-bit metadata token (e.g. 0x20015741);
+                // wait until it becomes a real 64-bit Il2CppClass* pointer (> 0x100000000).
+                if (klass > 0x100000000ULL) {
                     uintptr_t target = g_uf_base + RVA_LVActorLinker_OnFrameSync;
                     for (size_t off = 0x100; off < 0x400; off += sizeof(uintptr_t)) {
                         uintptr_t *slot = reinterpret_cast<uintptr_t *>(klass + off);
