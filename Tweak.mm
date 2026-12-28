@@ -10,6 +10,7 @@
 #import <dlfcn.h>
 #import <execinfo.h>
 #import <fcntl.h>
+#import <objc/runtime.h>
 #import <pthread.h>
 #import <signal.h>
 #import <sys/stat.h>
@@ -347,9 +348,26 @@ static void hook__exit(int code) {
     (orig__exit ? orig__exit : _exit)(code);
 }
 
+static void noop_objc_void(id self, SEL _cmd) {}
+static BOOL noop_objc_no(id self, SEL _cmd) { return NO; }
+
+static void disable_crashsight_upload(void) {
+    Class uploadOp = objc_getClass("CSUploadOperation");
+    if (uploadOp) {
+        Method m = class_getInstanceMethod(uploadOp, @selector(main));
+        if (m) method_setImplementation(m, (IMP)noop_objc_void);
+    }
+    Class csUtil = objc_getClass("CSUtility");
+    if (csUtil) {
+        Method m = class_getClassMethod(csUtil, sel_registerName("isAppStore"));
+        if (m) method_setImplementation(m, (IMP)noop_objc_no);
+    }
+}
+
 __attribute__((constructor))
 static void aov_stealth_init(void) {
     install_crash_logger();
+    disable_crashsight_upload();
 
     struct rebinding stealth_rebindings[] = {
         { "access", (void *)hook_access, (void **)&orig_access },
