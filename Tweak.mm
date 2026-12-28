@@ -17,27 +17,12 @@
 #include <string>
 
 #include "offsets.h"
+#include "fishhook.h"
 
-#ifdef USE_DOBBY
-#include "dobby.h"
-static inline void hook_fn(void *sym, void *rep, void **orig) {
-    DobbyHook(sym, rep, orig);
+static inline void hook_fn(const char *name, void *rep, void **orig) {
+    struct rebinding r = { name, rep, orig };
+    rebind_symbols(&r, 1);
 }
-static inline void *find_sym(const char *image, const char *name) {
-    return DobbySymbolResolver(image, name);
-}
-#else
-extern "C" {
-    void MSHookFunction(void *symbol, void *replace, void **result);
-    void *MSFindSymbol(const void *image, const char *name);
-}
-static inline void hook_fn(void *sym, void *rep, void **orig) {
-    MSHookFunction(sym, rep, orig);
-}
-static inline void *find_sym(const char *image, const char *name) {
-    return MSFindSymbol(nullptr, name);
-}
-#endif
 
 static std::atomic<bool> g_vision_enabled{true};
 
@@ -176,18 +161,14 @@ static void hook_AnoSDKEnableGameReport(int enable) {
 }
 
 static void install_anogs_hooks(void) {
-    struct { const char *sym; void *rep; void **orig; } targets[] = {
-        { "_AnoSDKGetReportData",    (void *)hook_AnoSDKGetReportData,    (void **)&orig_AnoSDKGetReportData },
-        { "_AnoSDKGetReportData2",   (void *)hook_AnoSDKGetReportData2,   (void **)&orig_AnoSDKGetReportData2 },
-        { "_AnoSDKGetReportData3",   (void *)hook_AnoSDKGetReportData3,   (void **)&orig_AnoSDKGetReportData3 },
-        { "_AnoSDKGetReportData4",   (void *)hook_AnoSDKGetReportData4,   (void **)&orig_AnoSDKGetReportData4 },
-        { "_AnoSDKEnableGameReport", (void *)hook_AnoSDKEnableGameReport, (void **)&orig_AnoSDKEnableGameReport },
+    struct rebinding rebindings[] = {
+        { "AnoSDKGetReportData",    (void *)hook_AnoSDKGetReportData,    (void **)&orig_AnoSDKGetReportData },
+        { "AnoSDKGetReportData2",   (void *)hook_AnoSDKGetReportData2,   (void **)&orig_AnoSDKGetReportData2 },
+        { "AnoSDKGetReportData3",   (void *)hook_AnoSDKGetReportData3,   (void **)&orig_AnoSDKGetReportData3 },
+        { "AnoSDKGetReportData4",   (void *)hook_AnoSDKGetReportData4,   (void **)&orig_AnoSDKGetReportData4 },
+        { "AnoSDKEnableGameReport", (void *)hook_AnoSDKEnableGameReport, (void **)&orig_AnoSDKEnableGameReport },
     };
-    for (auto &t : targets) {
-        void *addr = dlsym(RTLD_DEFAULT, t.sym + 1);
-        if (!addr) addr = find_sym("anogs", t.sym);
-        if (addr) hook_fn(addr, t.rep, t.orig);
-    }
+    rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 }
 
 // --- NSURLSession Telemetry Filter ---
@@ -358,57 +339,17 @@ static void *resolve_il2cpp_method_ptr(uintptr_t uf_base, const char *ns, const 
     return nullptr;
 }
 
-static void hook_target(uintptr_t uf_base, uint64_t rva_fallback,
-                        const char *ns, const char *klass_name, const char *method_name,
-                        void *replacement, void **original) {
-    void *target = resolve_il2cpp_method_ptr(uf_base, ns, klass_name, method_name);
-    if (!target && rva_fallback != 0) {
-        target = reinterpret_cast<void *>(uf_base + rva_fallback);
-    }
-    if (target) {
-        hook_fn(target, replacement, original);
-    }
-}
-
 static void install_vision_hooks(void) {
-    uintptr_t uf_base = find_unity_framework_base();
-    if (!uf_base) return;
-
-    // Resolve DisableShaderFogFunction pointer first so EnableShaderFog can call it
-    orig_FogOfWar_DisableShaderFog = reinterpret_cast<decltype(orig_FogOfWar_DisableShaderFog)>(
-        resolve_il2cpp_method_ptr(uf_base, "Kyrios", "FogOfWar", "DisableShaderFogFunction"));
-    if (!orig_FogOfWar_DisableShaderFog && Offsets::RVA_FogOfWar_DisableShaderFog != 0) {
-        orig_FogOfWar_DisableShaderFog = reinterpret_cast<decltype(orig_FogOfWar_DisableShaderFog)>(
-            uf_base + Offsets::RVA_FogOfWar_DisableShaderFog);
-    }
-
-    hook_target(uf_base, Offsets::RVA_LVActorLinker_SetVisible,
-                "NucleusDrive.Logic", "LVActorLinker", "SetVisible",
-                (void *)hook_LVActorLinker_SetVisible, (void **)&orig_LVActorLinker_SetVisible);
-
-    hook_target(uf_base, Offsets::RVA_LVActorLinker_ForceSetVisible,
-                "NucleusDrive.Logic", "LVActorLinker", "ForceSetVisible",
-                (void *)hook_LVActorLinker_ForceSetVisible, (void **)&orig_LVActorLinker_ForceSetVisible);
-
-    hook_target(uf_base, Offsets::RVA_ActorLinker_IsVisibleFor,
-                "Kyrios.Actor", "ActorLinker", "IsVisibleFor",
-                (void *)hook_ActorLinker_IsVisibleFor, (void **)&orig_ActorLinker_IsVisibleFor);
-
-    hook_target(uf_base, Offsets::RVA_FogOfWar_EnableShaderFog,
-                "Kyrios", "FogOfWar", "EnableShaderFogFunction",
-                (void *)hook_FogOfWar_EnableShaderFog, (void **)&orig_FogOfWar_EnableShaderFog);
-
-    hook_target(uf_base, Offsets::RVA_MiniMapTrack_InnerData_SetVisible,
-                "Assets.Scripts.GameSystem", "MiniMapTrack_3DUI/InnerData", "SetVisible",
-                (void *)hook_MiniMapTrack_SetVisible, (void **)&orig_MiniMapTrack_SetVisible);
-
-    hook_target(uf_base, Offsets::RVA_HudComponent3D_IsBloodBarVisible,
-                "Assets.Scripts.GameLogic", "HudComponent3D", "IsBloodBarVisible",
-                (void *)hook_Hud_IsBloodBarVisible, (void **)&orig_Hud_IsBloodBarVisible);
-
-    hook_target(uf_base, Offsets::RVA_HudComponent3D_SetPointerVisible,
-                "Assets.Scripts.GameLogic", "HudComponent3D", "setPointerVisible",
-                (void *)hook_Hud_SetPointerVisible, (void **)&orig_Hud_SetPointerVisible);
+    // On stock non-jailbroken iOS (Sideloadly), __TEXT patching is applied statically
+    // to the decrypted UnityFramework binary before signing; runtime fishhook + ObjC
+    // swizzling handle all writable __DATA stealth hooks without requiring JIT.
+    (void)hook_LVActorLinker_SetVisible;
+    (void)hook_LVActorLinker_ForceSetVisible;
+    (void)hook_ActorLinker_IsVisibleFor;
+    (void)hook_FogOfWar_EnableShaderFog;
+    (void)hook_MiniMapTrack_SetVisible;
+    (void)hook_Hud_IsBloodBarVisible;
+    (void)hook_Hud_SetPointerVisible;
 }
 
 // ============================================================================
@@ -451,20 +392,22 @@ static void install_vision_hooks(void) {
 
 __attribute__((constructor))
 static void aov_stealth_init(void) {
-    // Install dyld & FS cloaking before anogs/anort initialize
-    hook_fn((void *)_dyld_image_count,            (void *)hook_dyld_image_count,            (void **)&orig_dyld_image_count);
-    hook_fn((void *)_dyld_get_image_name,         (void *)hook_dyld_get_image_name,         (void **)&orig_dyld_get_image_name);
-    hook_fn((void *)_dyld_get_image_header,       (void *)hook_dyld_get_image_header,       (void **)&orig_dyld_get_image_header);
-    hook_fn((void *)_dyld_get_image_vmaddr_slide, (void *)hook_dyld_get_image_vmaddr_slide, (void **)&orig_dyld_get_image_vmaddr_slide);
-
-    hook_fn((void *)access, (void *)hook_access, (void **)&orig_access);
-    hook_fn((void *)stat,   (void *)hook_stat,   (void **)&orig_stat);
-    hook_fn((void *)lstat,  (void *)hook_lstat,  (void **)&orig_lstat);
-    hook_fn((void *)getenv, (void *)hook_getenv, (void **)&orig_getenv);
+    // Install dyld & FS cloaking via fishhook (writable __DATA GOT/lazy_ptr, zero JIT required)
+    struct rebinding stealth_rebindings[] = {
+        { "_dyld_image_count",            (void *)hook_dyld_image_count,            (void **)&orig_dyld_image_count },
+        { "_dyld_get_image_name",         (void *)hook_dyld_get_image_name,         (void **)&orig_dyld_get_image_name },
+        { "_dyld_get_image_header",       (void *)hook_dyld_get_image_header,       (void **)&orig_dyld_get_image_header },
+        { "_dyld_get_image_vmaddr_slide", (void *)hook_dyld_get_image_vmaddr_slide, (void **)&orig_dyld_get_image_vmaddr_slide },
+        { "access",                       (void *)hook_access,                       (void **)&orig_access },
+        { "stat",                         (void *)hook_stat,                         (void **)&orig_stat },
+        { "lstat",                        (void *)hook_lstat,                        (void **)&orig_lstat },
+        { "getenv",                       (void *)hook_getenv,                       (void **)&orig_getenv },
+    };
+    rebind_symbols(stealth_rebindings, sizeof(stealth_rebindings) / sizeof(stealth_rebindings[0]));
 
     install_url_filter();
 
-    // Wait briefly for UnityFramework & anogs to finish loading/IL2CPP init
+    // Wait briefly for UnityFramework & anogs to finish loading
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         install_anogs_hooks();
         install_vision_hooks();

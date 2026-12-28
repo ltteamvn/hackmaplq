@@ -32,14 +32,12 @@ jobs:
           echo "IOS_SDK=$SDK_DIR" >> $GITHUB_ENV
           echo "Using iOS SDK: $SDK_DIR"
 
-      - name: Download prebuilt Dobby (iphoneos-arm64)
+      - name: Fetch fishhook (Mach-O GOT/lazy symbol rebinding)
         run: |
-          mkdir -p /tmp/dobby_pkg libs include
-          curl -sL "https://github.com/jmpews/Dobby/releases/latest/download/dobby-iphoneos-all.tar.gz" -o /tmp/dobby.tar.gz
-          tar -xzf /tmp/dobby.tar.gz -C /tmp/dobby_pkg
-          find /tmp/dobby_pkg -name "libdobby.a" -exec cp {} libs/ \;
-          find /tmp/dobby_pkg -name "dobby.h" -exec cp {} include/ \;
-          ls -la libs/ include/
+          git clone --depth 1 https://github.com/facebook/fishhook.git /tmp/fishhook
+          mkdir -p include
+          cp /tmp/fishhook/fishhook.h include/
+          cp /tmp/fishhook/fishhook.c .
 
       - name: Install LIEF for Mach-O LC_LOAD_DYLIB injection (if ipa_url provided)
         if: ${{ inputs.ipa_url != '' }}
@@ -77,16 +75,16 @@ jobs:
 
       - name: Compile AovVisionStealth.dylib (arm64-apple-ios)
         run: |
+          clang -target arm64-apple-ios13.0 -isysroot "$IOS_SDK" -O2 -c fishhook.c -o fishhook.o
           clang++ -target arm64-apple-ios13.0 \
             -isysroot "$IOS_SDK" \
             -fuse-ld=lld \
-            -std=c++17 -fobjc-arc -O2 -shared -DUSE_DOBBY \
+            -std=c++17 -fobjc-arc -O2 -shared \
             -I./include -I. \
             -F"$IOS_SDK/System/Library/Frameworks" \
             -framework Foundation -framework UIKit \
-            libs/libdobby.a \
             -Wl,-install_name,@executable_path/Frameworks/AovVisionStealth.dylib \
-            Tweak.mm -o AovVisionStealth.dylib
+            Tweak.mm fishhook.o -o AovVisionStealth.dylib
 
       - name: Inject dylib & repack IPA (if ipa_url provided)
         if: ${{ inputs.ipa_url != '' }}
