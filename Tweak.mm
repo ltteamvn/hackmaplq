@@ -79,26 +79,36 @@ static const struct mach_header *(*orig_dyld_get_image_header)(uint32_t) = nullp
 static intptr_t (*orig_dyld_get_image_vmaddr_slide)(uint32_t) = nullptr;
 
 static uint32_t hook_dyld_image_count(void) {
-    auto indices = build_filtered_dyld_indices(orig_dyld_image_count, orig_dyld_get_image_name);
+    auto fn_cnt = orig_dyld_image_count ? orig_dyld_image_count : _dyld_image_count;
+    auto fn_nam = orig_dyld_get_image_name ? orig_dyld_get_image_name : _dyld_get_image_name;
+    auto indices = build_filtered_dyld_indices(fn_cnt, fn_nam);
     return static_cast<uint32_t>(indices.size());
 }
 
 static const char *hook_dyld_get_image_name(uint32_t idx) {
-    auto indices = build_filtered_dyld_indices(orig_dyld_image_count, orig_dyld_get_image_name);
+    auto fn_cnt = orig_dyld_image_count ? orig_dyld_image_count : _dyld_image_count;
+    auto fn_nam = orig_dyld_get_image_name ? orig_dyld_get_image_name : _dyld_get_image_name;
+    auto indices = build_filtered_dyld_indices(fn_cnt, fn_nam);
     if (idx >= indices.size()) return nullptr;
-    return orig_dyld_get_image_name(indices[idx]);
+    return fn_nam(indices[idx]);
 }
 
 static const struct mach_header *hook_dyld_get_image_header(uint32_t idx) {
-    auto indices = build_filtered_dyld_indices(orig_dyld_image_count, orig_dyld_get_image_name);
+    auto fn_cnt = orig_dyld_image_count ? orig_dyld_image_count : _dyld_image_count;
+    auto fn_nam = orig_dyld_get_image_name ? orig_dyld_get_image_name : _dyld_get_image_name;
+    auto fn_hdr = orig_dyld_get_image_header ? orig_dyld_get_image_header : _dyld_get_image_header;
+    auto indices = build_filtered_dyld_indices(fn_cnt, fn_nam);
     if (idx >= indices.size()) return nullptr;
-    return orig_dyld_get_image_header(indices[idx]);
+    return fn_hdr(indices[idx]);
 }
 
 static intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t idx) {
-    auto indices = build_filtered_dyld_indices(orig_dyld_image_count, orig_dyld_get_image_name);
+    auto fn_cnt = orig_dyld_image_count ? orig_dyld_image_count : _dyld_image_count;
+    auto fn_nam = orig_dyld_get_image_name ? orig_dyld_get_image_name : _dyld_get_image_name;
+    auto fn_sld = orig_dyld_get_image_vmaddr_slide ? orig_dyld_get_image_vmaddr_slide : _dyld_get_image_vmaddr_slide;
+    auto indices = build_filtered_dyld_indices(fn_cnt, fn_nam);
     if (idx >= indices.size()) return 0;
-    return orig_dyld_get_image_vmaddr_slide(indices[idx]);
+    return fn_sld(indices[idx]);
 }
 
 static int (*orig_access)(const char *, int) = nullptr;
@@ -107,7 +117,7 @@ static int hook_access(const char *path, int mode) {
         errno = ENOENT;
         return -1;
     }
-    return orig_access(path, mode);
+    return (orig_access ? orig_access : access)(path, mode);
 }
 
 static int (*orig_stat)(const char *, struct stat *) = nullptr;
@@ -116,7 +126,7 @@ static int hook_stat(const char *path, struct stat *buf) {
         errno = ENOENT;
         return -1;
     }
-    return orig_stat(path, buf);
+    return (orig_stat ? orig_stat : stat)(path, buf);
 }
 
 static int (*orig_lstat)(const char *, struct stat *) = nullptr;
@@ -125,7 +135,7 @@ static int hook_lstat(const char *path, struct stat *buf) {
         errno = ENOENT;
         return -1;
     }
-    return orig_lstat(path, buf);
+    return (orig_lstat ? orig_lstat : lstat)(path, buf);
 }
 
 static char *(*orig_getenv)(const char *) = nullptr;
@@ -133,7 +143,7 @@ static char *hook_getenv(const char *name) {
     if (name && strcmp(name, "DYLD_INSERT_LIBRARIES") == 0) {
         return nullptr;
     }
-    return orig_getenv(name);
+    return (orig_getenv ? orig_getenv : getenv)(name);
 }
 
 // --- AnoSDK (anogs.framework) Report & Telemetry Suppression ---
@@ -189,15 +199,12 @@ static bool is_telemetry_url(NSURL *url) {
 static IMP orig_dataTaskWithRequest = nullptr;
 static NSURLSessionDataTask *hook_dataTaskWithRequest(id self, SEL _cmd, NSURLRequest *req,
                                                       void (^completion)(NSData *, NSURLResponse *, NSError *)) {
-    if (is_telemetry_url(req.URL)) {
-        if (completion) {
-            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                completion([NSData data], nil, nil);
-            });
-        }
-        return nil;
-    }
     using Fn = NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+    if (is_telemetry_url(req.URL)) {
+        // Redirect to dead localhost port instead of returning nil (prevents addObject:nil crash)
+        NSURLRequest *sinkReq = [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:1/"]];
+        return ((Fn)orig_dataTaskWithRequest)(self, _cmd, sinkReq, completion);
+    }
     return ((Fn)orig_dataTaskWithRequest)(self, _cmd, req, completion);
 }
 
