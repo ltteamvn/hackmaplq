@@ -17,7 +17,9 @@
 #include <string>
 
 #include "offsets.h"
+extern "C" {
 #include "fishhook.h"
+}
 
 static inline void hook_fn(const char *name, void *rep, void **orig) {
     struct rebinding r = { name, rep, orig };
