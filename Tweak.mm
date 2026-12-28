@@ -89,23 +89,6 @@ static char *hook_getenv(const char *name) {
     return (orig_getenv ? orig_getenv : getenv)(name);
 }
 
-static void *noop_thread(void *) {
-    return nullptr;
-}
-
-// Redirect background integrity/watchdog threads spawned by anogs or anort to a safe no-op thread
-static int (*orig_pthread_create)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = nullptr;
-static int hook_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
-    auto fn = orig_pthread_create ? orig_pthread_create : pthread_create;
-    Dl_info info{};
-    if (dladdr(__builtin_return_address(0), &info) && info.dli_fname) {
-        if (strstr(info.dli_fname, "/anogs") || strstr(info.dli_fname, "/anort")) {
-            return fn(thread, attr, noop_thread, nullptr);
-        }
-    }
-    return fn(thread, attr, start_routine, arg);
-}
-
 // --- AnoSDK (anogs.framework) Report Suppression ---
 static void *(*orig_AnoSDKGetReportData)(void *, void *) = nullptr;
 static void *hook_AnoSDKGetReportData(void *a, void *b) { return nullptr; }
@@ -176,7 +159,6 @@ static void aov_stealth_init(void) {
         { "stat",                 (void *)hook_stat,                 (void **)&orig_stat },
         { "lstat",                (void *)hook_lstat,                (void **)&orig_lstat },
         { "getenv",               (void *)hook_getenv,               (void **)&orig_getenv },
-        { "pthread_create",       (void *)hook_pthread_create,       (void **)&orig_pthread_create },
     };
     rebind_symbols(stealth_rebindings, sizeof(stealth_rebindings) / sizeof(stealth_rebindings[0]));
 
