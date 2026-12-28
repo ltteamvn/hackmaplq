@@ -14,6 +14,7 @@ PATCHES = [
     # (rva, expected_orig_bytes, patch_bytes, description)
     (0x6e69c7c, None, bytes.fromhex("21000014"),         "FogOfWar::EnableShaderFogFunction -> b DisableShaderFogFunction"),
     (0x4a384bc, bytes.fromhex("17008052"), bytes.fromhex("37008052"), "LVActorLinker::SetVisible false-branch -> mov w23, #1"),
+    (0x9c40518, bytes.fromhex("ffc301d1f65704a9"), bytes.fromhex("000080d2c0035fd6"), "TDM::TDataMasterReportManager::ReportProc2 -> mov x0, #0; ret"),
 ]
 
 
