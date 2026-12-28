@@ -32,26 +32,14 @@ jobs:
           echo "IOS_SDK=$SDK_DIR" >> $GITHUB_ENV
           echo "Using iOS SDK: $SDK_DIR"
 
-      - name: Build Dobby (arm64-apple-ios via clang+lld)
+      - name: Download prebuilt Dobby (iphoneos-arm64)
         run: |
-          git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/Dobby
-          cmake -S /tmp/Dobby -B /tmp/Dobby/build-ios \
-            -G Ninja \
-            -DCMAKE_SYSTEM_NAME=Darwin \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_C_FLAGS="-target arm64-apple-ios13.0 -isysroot $IOS_SDK" \
-            -DCMAKE_CXX_FLAGS="-target arm64-apple-ios13.0 -isysroot $IOS_SDK" \
-            -DCMAKE_AR=$(which llvm-ar) \
-            -DCMAKE_RANLIB=$(which llvm-ranlib) \
-            -DDOBBY_BUILD_EXAMPLE=OFF \
-            -DDOBBY_BUILD_TEST=OFF \
-            -DBuildShared=OFF
-          cmake --build /tmp/Dobby/build-ios
-          mkdir -p libs include
-          cp /tmp/Dobby/build-ios/libdobby.a libs/
-          cp /tmp/Dobby/include/dobby.h include/
+          mkdir -p /tmp/dobby_pkg libs include
+          curl -sL "https://github.com/jmpews/Dobby/releases/latest/download/dobby-iphoneos-all.tar.gz" -o /tmp/dobby.tar.gz
+          tar -xzf /tmp/dobby.tar.gz -C /tmp/dobby_pkg
+          find /tmp/dobby_pkg -name "libdobby.a" -exec cp {} libs/ \;
+          find /tmp/dobby_pkg -name "dobby.h" -exec cp {} include/ \;
+          ls -la libs/ include/
 
       - name: Build insert_dylib
         run: |
