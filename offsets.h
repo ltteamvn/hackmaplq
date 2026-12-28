@@ -28,14 +28,14 @@ namespace Offsets {
     // 2. Direct Method RVA Fallbacks (optional; used if IL2CPP API RVAs == 0)
     //    Populated automatically by dump_rva.py from script.json / Il2CppDumper
     // -------------------------------------------------------------------------
-    static constexpr uint64_t RVA_LVActorLinker_SetVisible          = 0x0;
-    static constexpr uint64_t RVA_LVActorLinker_ForceSetVisible     = 0x0;
-    static constexpr uint64_t RVA_LVActorLinker_SyncEnterLeaveView  = 0x0;
-    static constexpr uint64_t RVA_ActorLinker_IsVisibleFor          = 0x0;
-    static constexpr uint64_t RVA_FogOfWar_EnableShaderFog          = 0x0;
-    static constexpr uint64_t RVA_FogOfWar_DisableShaderFog         = 0x0;
-    static constexpr uint64_t RVA_MiniMapTrack_InnerData_SetVisible = 0x0;
-    static constexpr uint64_t RVA_HudComponent3D_IsBloodBarVisible  = 0x0;
-    static constexpr uint64_t RVA_HudComponent3D_SetPointerVisible  = 0x0;
+    static constexpr uint64_t RVA_LVActorLinker_SetVisible          = 0x4a3836c;
+    static constexpr uint64_t RVA_LVActorLinker_ForceSetVisible     = 0x4a38678;
+    static constexpr uint64_t RVA_LVActorLinker_SyncEnterLeaveView  = 0x4a34654;
+    static constexpr uint64_t RVA_ActorLinker_IsVisibleFor          = 0x6ff0134;
+    static constexpr uint64_t RVA_FogOfWar_EnableShaderFog          = 0x6e69c7c;
+    static constexpr uint64_t RVA_FogOfWar_DisableShaderFog         = 0x6e69d00;
+    static constexpr uint64_t RVA_MiniMapTrack_InnerData_SetVisible = 0x5f77d18;
+    static constexpr uint64_t RVA_HudComponent3D_IsBloodBarVisible  = 0x668f894;
+    static constexpr uint64_t RVA_HudComponent3D_SetPointerVisible  = 0x6666ea8;
     static constexpr uint64_t RVA_AnoSDK_EnableGameReport           = 0x0;
 }

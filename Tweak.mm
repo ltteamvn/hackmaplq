@@ -260,21 +260,21 @@ static uintptr_t find_unity_framework_base(void) {
     return 0;
 }
 
-// --- View/Minimap/Fog Hook Implementations ---
-static void (*orig_LVActorLinker_SetVisible)(void *self, bool visible, void *method) = nullptr;
-static void hook_LVActorLinker_SetVisible(void *self, bool visible, void *method) {
+// --- View/Minimap/Fog Hook Implementations (ARM64 ABI verified for 1.64.1.14) ---
+static void (*orig_LVActorLinker_SetVisible)(void *self, int camp, bool visible, bool force, void *method) = nullptr;
+static void hook_LVActorLinker_SetVisible(void *self, int camp, bool visible, bool force, void *method) {
     if (g_vision_enabled.load(std::memory_order_relaxed)) {
         visible = true;
     }
-    orig_LVActorLinker_SetVisible(self, visible, method);
+    orig_LVActorLinker_SetVisible(self, camp, visible, force, method);
 }
 
-static void (*orig_LVActorLinker_ForceSetVisible)(void *self, bool visible, void *method) = nullptr;
-static void hook_LVActorLinker_ForceSetVisible(void *self, bool visible, void *method) {
+static void (*orig_LVActorLinker_ForceSetVisible)(void *self, int camp, bool visible, void *method) = nullptr;
+static void hook_LVActorLinker_ForceSetVisible(void *self, int camp, bool visible, void *method) {
     if (g_vision_enabled.load(std::memory_order_relaxed)) {
         visible = true;
     }
-    orig_LVActorLinker_ForceSetVisible(self, visible, method);
+    orig_LVActorLinker_ForceSetVisible(self, camp, visible, method);
 }
 
 static bool (*orig_ActorLinker_IsVisibleFor)(void *self, int camp, void *method) = nullptr;
@@ -311,12 +311,12 @@ static bool hook_Hud_IsBloodBarVisible(void *self, void *method) {
     return orig_Hud_IsBloodBarVisible(self, method);
 }
 
-static void (*orig_Hud_SetPointerVisible)(void *self, bool visible, void *method) = nullptr;
-static void hook_Hud_SetPointerVisible(void *self, bool visible, void *method) {
+static void (*orig_Hud_SetPointerVisible)(void *self, bool visible, bool force, void *method) = nullptr;
+static void hook_Hud_SetPointerVisible(void *self, bool visible, bool force, void *method) {
     if (g_vision_enabled.load(std::memory_order_relaxed)) {
         visible = true;
     }
-    orig_Hud_SetPointerVisible(self, visible, method);
+    orig_Hud_SetPointerVisible(self, visible, force, method);
 }
 
 static void *resolve_il2cpp_method_ptr(uintptr_t uf_base, const char *ns, const char *klass_name, const char *method_name) {
