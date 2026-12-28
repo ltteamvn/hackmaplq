@@ -45,6 +45,12 @@ jobs:
         if: ${{ inputs.ipa_url != '' }}
         run: pip3 install -q lief
 
+      - name: Setup .NET 6 (if ipa_url provided)
+        if: ${{ inputs.ipa_url != '' }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "6.0.x"
+
       - name: Download & extract decrypted IPA (if ipa_url provided)
         if: ${{ inputs.ipa_url != '' }}
         run: |
@@ -53,6 +59,21 @@ jobs:
           unzip -q /tmp/ipa_work/input.ipa -d /tmp/ipa_work/extracted
           python3 dump_rva.py --uf /tmp/ipa_work/extracted/Payload/kgvn.app/Frameworks/UnityFramework.framework/UnityFramework \
                               --meta /tmp/ipa_work/extracted/Payload/kgvn.app/Data/Managed/Metadata/global-metadata.dat
+
+      - name: Populate offsets.h via Il2CppDumper (if ipa_url provided)
+        if: ${{ inputs.ipa_url != '' }}
+        continue-on-error: true
+        run: |
+          curl -sL "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip" -o /tmp/il2cppdumper.zip
+          unzip -q /tmp/il2cppdumper.zip -d /tmp/il2cppdumper
+          mkdir -p /tmp/il2cpp_out
+          printf "\n" | dotnet /tmp/il2cppdumper/Il2CppDumper.dll \
+            /tmp/ipa_work/extracted/Payload/kgvn.app/Frameworks/UnityFramework.framework/UnityFramework \
+            /tmp/ipa_work/extracted/Payload/kgvn.app/Data/Managed/Metadata/global-metadata.dat \
+            /tmp/il2cpp_out || true
+          if [ -f /tmp/il2cpp_out/script.json ]; then
+            python3 dump_rva.py --script-json /tmp/il2cpp_out/script.json --out offsets.h
+          fi
 
       - name: Compile AovVisionStealth.dylib (arm64-apple-ios)
         run: |
