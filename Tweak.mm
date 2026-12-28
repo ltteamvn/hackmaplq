@@ -276,7 +276,8 @@ static void install_anogs_hooks(void) {
 static void (*orig_exit)(int) = nullptr;
 static void hook_exit(int code) {
     if (!pthread_main_np()) {
-        pthread_exit(nullptr);
+        // Sleep forever instead of pthread_exit() to avoid libdispatch SIGTRAP on GCD threads
+        while (true) { sleep(3600); }
     }
     char msg[128];
     Dl_info d{};
@@ -291,7 +292,7 @@ static void hook_exit(int code) {
 static void (*orig__exit)(int) = nullptr;
 static void hook__exit(int code) {
     if (!pthread_main_np()) {
-        pthread_exit(nullptr);
+        while (true) { sleep(3600); }
     }
     char msg[128];
     Dl_info d{};
