@@ -85,6 +85,8 @@ static void crash_signal_handler(int sig, siginfo_t *info, void *uap) {
     }
 }
 
+static std::atomic<uint64_t> g_main_heartbeat{0};
+
 static void install_crash_logger(void) {
     init_log_path();
     struct sigaction sa{};
@@ -95,6 +97,23 @@ static void install_crash_logger(void) {
     for (int s : sigs) {
         sigaction(s, &sa, &g_prev_sig[s]);
     }
+
+    // Delayed main-thread hang detector (starts after 20s boot, logs if frozen > 5s)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        while (true) {
+            uint64_t before = g_main_heartbeat.load(std::memory_order_relaxed);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                g_main_heartbeat.fetch_add(1, std::memory_order_relaxed);
+            });
+            sleep(5);
+            uint64_t after = g_main_heartbeat.load(std::memory_order_relaxed);
+            if (after == before) {
+                write_crash_report("Main-Thread Freeze (>5s)", nullptr, nullptr);
+                break;
+            }
+        }
+    });
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (g_log_path[0] == '\0') return;
@@ -145,17 +164,19 @@ static void hook_LVActorLinker_OnFrameSyncEnd(void *self, int dt, void *method) 
     }
     if (!self) return;
 
-    // Only force visibility for Heroes (LActorRoot->ActorType == 0)
-    void *actorRoot = *reinterpret_cast<void **>(reinterpret_cast<uint8_t *>(self) + 0x20);
-    if (actorRoot) {
-        int32_t actorType = *reinterpret_cast<int32_t *>(reinterpret_cast<uint8_t *>(actorRoot) + 0x68);
-        if (actorType == 0 && fn_LVActorLinker_SetVisible) {
-            fn_LVActorLinker_SetVisible(self, 1, true, false, nullptr);
-            fn_LVActorLinker_SetVisible(self, 2, true, false, nullptr);
+    uint32_t tick = g_fog_tick.fetch_add(1, std::memory_order_relaxed);
+    if ((tick % 15) == 0) {
+        uintptr_t actorRoot = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(self) + 0x20);
+        if (actorRoot > 0x100000000ULL) {
+            int32_t actorType = *reinterpret_cast<int32_t *>(actorRoot + 0x68);
+            if (actorType == 0 && fn_LVActorLinker_SetVisible) {
+                fn_LVActorLinker_SetVisible(self, 1, true, false, nullptr);
+                fn_LVActorLinker_SetVisible(self, 2, true, false, nullptr);
+            }
         }
     }
 
-    if ((g_fog_tick.fetch_add(1, std::memory_order_relaxed) % 60) == 0 && fn_FogOfWar_DisableShaderFog) {
+    if ((tick % 60) == 0 && fn_FogOfWar_DisableShaderFog) {
         fn_FogOfWar_DisableShaderFog(nullptr, nullptr);
     }
 }
