@@ -13,8 +13,7 @@ import sys
 PATCHES = [
     # (rva, expected_orig_bytes, patch_bytes, description)
     (0x6e69c7c, None, bytes.fromhex("21000014"),         "FogOfWar::EnableShaderFogFunction -> b DisableShaderFogFunction"),
-    (0x4a38384, bytes.fromhex("f60302aa"), bytes.fromhex("36008052"), "LVActorLinker::SetVisible -> mov w22, #1"),
-    (0x4a38690, bytes.fromhex("f30302aa"), bytes.fromhex("33008052"), "LVActorLinker::ForceSetVisible -> mov w19, #1"),
+    (0x4a384bc, bytes.fromhex("17008052"), bytes.fromhex("37008052"), "LVActorLinker::SetVisible false-branch -> mov w23, #1"),
 ]
 
 
