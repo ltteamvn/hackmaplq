@@ -85,10 +85,20 @@ static void crash_signal_handler(int sig, siginfo_t *info, void *uap) {
     }
 }
 
+static void on_uncaught_ns_exception(NSException *ex) {
+    if (g_log_path[0] == '\0') return;
+    NSString *msg = [NSString stringWithFormat:
+        @"=== AOV OBJC EXCEPTION ===\nName: %@\nReason: %@\nStack:\n%@\n",
+        ex.name, ex.reason, [ex.callStackSymbols componentsJoinedByString:@"\n"]];
+    [msg writeToFile:[NSString stringWithUTF8String:g_log_path]
+          atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 static std::atomic<uint64_t> g_main_heartbeat{0};
 
 static void install_crash_logger(void) {
     init_log_path();
+    NSSetUncaughtExceptionHandler(&on_uncaught_ns_exception);
     struct sigaction sa{};
     sa.sa_sigaction = crash_signal_handler;
     sa.sa_flags = SA_SIGINFO;
