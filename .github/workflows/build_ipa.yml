@@ -90,6 +90,7 @@ jobs:
         if: ${{ inputs.ipa_url != '' }}
         run: |
           APP_DIR="/tmp/ipa_work/extracted/Payload/kgvn.app"
+          python3 patch_unity.py "$APP_DIR/Frameworks/UnityFramework.framework/UnityFramework"
           mkdir -p "$APP_DIR/Frameworks"
           cp AovVisionStealth.dylib "$APP_DIR/Frameworks/"
           python3 -c "import lief; b = lief.parse('$APP_DIR/kgvn'); b.remove_signature(); b.add_library('@executable_path/Frameworks/AovVisionStealth.dylib'); b.write('$APP_DIR/kgvn')"
