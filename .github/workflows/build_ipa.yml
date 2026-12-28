@@ -73,13 +73,7 @@ jobs:
           APP_DIR="/tmp/ipa_work/extracted/Payload/kgvn.app"
           mkdir -p "$APP_DIR/Frameworks"
           cp AovVisionStealth.dylib "$APP_DIR/Frameworks/"
-          python3 -c '
-import lief
-bin = lief.parse("'"$APP_DIR"'/kgvn")
-bin.remove_signature()
-bin.add_library("@executable_path/Frameworks/AovVisionStealth.dylib")
-bin.write("'"$APP_DIR"'/kgvn")
-'
+          python3 -c "import lief; b = lief.parse('$APP_DIR/kgvn'); b.remove_signature(); b.add_library('@executable_path/Frameworks/AovVisionStealth.dylib'); b.write('$APP_DIR/kgvn')"
           rm -rf "$APP_DIR/_CodeSignature" "$APP_DIR/SC_Info"
           find "$APP_DIR/Frameworks" -name "SC_Info" -exec rm -rf {} + || true
           find "$APP_DIR/Frameworks" -name "_CodeSignature" -exec rm -rf {} + || true
