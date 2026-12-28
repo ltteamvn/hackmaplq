@@ -1,17 +1,159 @@
 // Language: Objective-C++ (C++17)
 // Filename: Tweak.mm
 // Target: Garena Liên Quân Mobile (com.garena.game.kgvn) v1.64.1.14 arm64
-// Note: Minimal crash-free stealth layer (AnoSDK report suppression + FS/env cloaking only).
+// Note: Minimal crash-free stealth layer + on-device crash/hang logger with Copy popup.
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
+#import <dlfcn.h>
+#import <execinfo.h>
+#import <fcntl.h>
+#import <signal.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <errno.h>
 
 extern "C" {
 #include "fishhook.h"
 }
+
+static char g_log_path[1024] = {0};
+static std::atomic<uint64_t> g_main_heartbeat{0};
+static struct sigaction g_prev_sig[32];
+
+static void init_log_path(void) {
+    NSArray<NSString *> *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    if (docs.count > 0) {
+        NSString *p = [docs[0] stringByAppendingPathComponent:@"aov_crash.log"];
+        strlcpy(g_log_path, p.UTF8String, sizeof(g_log_path));
+    }
+}
+
+static void write_crash_report(const char *reason, siginfo_t *info) {
+    if (g_log_path[0] == '\0') return;
+    int fd = open(g_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+
+    char buf[1024];
+    int len = snprintf(buf, sizeof(buf), "=== AOV CRASH/HANG REPORT ===\nReason: %s\n", reason);
+    if (info) {
+        len += snprintf(buf + len, sizeof(buf) - len,
+                        "Signal: %d | Code: %d | FaultAddr: %p\n",
+                        info->si_signo, info->si_code, info->si_addr);
+    }
+    write(fd, buf, (size_t)len);
+
+    // Log base addresses for symbolication
+    uint32_t cnt = _dyld_image_count();
+    for (uint32_t i = 0; i < cnt; ++i) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && (strstr(name, "UnityFramework") || strstr(name, "/anogs") ||
+                     strstr(name, "/anort") || strstr(name, "AovVisionStealth") ||
+                     strstr(name, "/kgvn"))) {
+            const struct mach_header *hdr = _dyld_get_image_header(i);
+            int n = snprintf(buf, sizeof(buf), "IMG %p %s\n", hdr, name);
+            write(fd, buf, (size_t)n);
+        }
+    }
+
+    void *frames[32];
+    int nframes = backtrace(frames, 32);
+    write(fd, "--- Backtrace ---\n", 18);
+    backtrace_symbols_fd(frames, nframes, fd);
+    close(fd);
+}
+
+static void crash_signal_handler(int sig, siginfo_t *info, void *uap) {
+    write_crash_report("Fatal Signal", info);
+    struct sigaction *prev = (sig >= 0 && sig < 32) ? &g_prev_sig[sig] : nullptr;
+    if (prev && (prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction) {
+        prev->sa_sigaction(sig, info, uap);
+    } else if (prev && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) {
+        prev->sa_handler(sig);
+    } else {
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+}
+
+static void on_uncaught_ns_exception(NSException *ex) {
+    if (g_log_path[0] == '\0') return;
+    NSString *msg = [NSString stringWithFormat:
+        @"=== AOV OBJC EXCEPTION ===\nName: %@\nReason: %@\nStack:\n%@\n",
+        ex.name, ex.reason, [ex.callStackSymbols componentsJoinedByString:@"\n"]];
+    [msg writeToFile:[NSString stringWithUTF8String:g_log_path]
+          atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+static void install_crash_and_hang_logger(void) {
+    init_log_path();
+    NSSetUncaughtExceptionHandler(&on_uncaught_ns_exception);
+
+    struct sigaction sa{};
+    sa.sa_sigaction = crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    int sigs[] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGTRAP };
+    for (int s : sigs) {
+        sigaction(s, &sa, &g_prev_sig[s]);
+    }
+
+    // Main-thread freeze watchdog (logs if main thread stalls > 6s)
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        while (true) {
+            uint64_t before = g_main_heartbeat.load(std::memory_order_relaxed);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                g_main_heartbeat.fetch_add(1, std::memory_order_relaxed);
+            });
+            sleep(6);
+            uint64_t after = g_main_heartbeat.load(std::memory_order_relaxed);
+            if (after == before) {
+                write_crash_report("Main-Thread Hang (>6s)", nullptr);
+            }
+        }
+    });
+
+    // Show previous crash log popup on launch if one was recorded
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (g_log_path[0] == '\0') return;
+        NSString *path = [NSString stringWithUTF8String:g_log_path];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return;
+        NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        if (!content || content.length == 0) return;
+
+        UIViewController *rootVC = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (w.isKeyWindow && w.rootViewController) { rootVC = w.rootViewController; break; }
+                }
+            }
+            if (rootVC) break;
+        }
+        if (!rootVC) return;
+
+        NSString *preview = content.length > 1800 ? [content substringToIndex:1800] : content;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"AOV Crash/Hang Log"
+                                                                       message:preview
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Copy Log" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [UIPasteboard generalPasteboard].string = content;
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        }]];
+        [rootVC presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+// ============================================================================
+// STEALTH LAYER (AnoSDK report suppression + FS/env cloaking)
+// ============================================================================
 
 static bool is_hidden_fs_path(const char *path) {
     if (!path) return false;
@@ -27,40 +169,28 @@ static bool is_hidden_fs_path(const char *path) {
 
 static int (*orig_access)(const char *, int) = nullptr;
 static int hook_access(const char *path, int mode) {
-    if (is_hidden_fs_path(path)) {
-        errno = ENOENT;
-        return -1;
-    }
+    if (is_hidden_fs_path(path)) { errno = ENOENT; return -1; }
     return (orig_access ? orig_access : access)(path, mode);
 }
 
 static int (*orig_stat)(const char *, struct stat *) = nullptr;
 static int hook_stat(const char *path, struct stat *buf) {
-    if (is_hidden_fs_path(path)) {
-        errno = ENOENT;
-        return -1;
-    }
+    if (is_hidden_fs_path(path)) { errno = ENOENT; return -1; }
     return (orig_stat ? orig_stat : stat)(path, buf);
 }
 
 static int (*orig_lstat)(const char *, struct stat *) = nullptr;
 static int hook_lstat(const char *path, struct stat *buf) {
-    if (is_hidden_fs_path(path)) {
-        errno = ENOENT;
-        return -1;
-    }
+    if (is_hidden_fs_path(path)) { errno = ENOENT; return -1; }
     return (orig_lstat ? orig_lstat : lstat)(path, buf);
 }
 
 static char *(*orig_getenv)(const char *) = nullptr;
 static char *hook_getenv(const char *name) {
-    if (name && strcmp(name, "DYLD_INSERT_LIBRARIES") == 0) {
-        return nullptr;
-    }
+    if (name && strcmp(name, "DYLD_INSERT_LIBRARIES") == 0) return nullptr;
     return (orig_getenv ? orig_getenv : getenv)(name);
 }
 
-// --- AnoSDK (anogs.framework) Report Suppression ---
 static void *(*orig_AnoSDKGetReportData)(void *, void *) = nullptr;
 static void *hook_AnoSDKGetReportData(void *a, void *b) { return nullptr; }
 
@@ -91,6 +221,8 @@ static void install_anogs_hooks(void) {
 
 __attribute__((constructor))
 static void aov_stealth_init(void) {
+    install_crash_and_hang_logger();
+
     struct rebinding stealth_rebindings[] = {
         { "access", (void *)hook_access, (void **)&orig_access },
         { "stat",   (void *)hook_stat,   (void **)&orig_stat },
