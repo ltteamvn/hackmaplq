@@ -89,17 +89,21 @@ static char *hook_getenv(const char *name) {
     return (orig_getenv ? orig_getenv : getenv)(name);
 }
 
-// Block background integrity/watchdog threads spawned by anogs or anort
+static void *noop_thread(void *) {
+    return nullptr;
+}
+
+// Redirect background integrity/watchdog threads spawned by anogs or anort to a safe no-op thread
 static int (*orig_pthread_create)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = nullptr;
 static int hook_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine)(void *), void *arg) {
+    auto fn = orig_pthread_create ? orig_pthread_create : pthread_create;
     Dl_info info{};
     if (dladdr(__builtin_return_address(0), &info) && info.dli_fname) {
         if (strstr(info.dli_fname, "/anogs") || strstr(info.dli_fname, "/anort")) {
-            if (thread) *thread = nullptr;
-            return 0;
+            return fn(thread, attr, noop_thread, nullptr);
         }
     }
-    return (orig_pthread_create ? orig_pthread_create : pthread_create)(thread, attr, start_routine, arg);
+    return fn(thread, attr, start_routine, arg);
 }
 
 // --- AnoSDK (anogs.framework) Report Suppression ---
