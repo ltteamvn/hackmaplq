@@ -1,13 +1,9 @@
 // Language: Objective-C++ (C++17)
 // Filename: Tweak.mm
 // Target: Garena Liên Quân Mobile (com.garena.game.kgvn) v1.64.1.14 arm64
-// Note: Zero-JIT stealth layer (fishhook + ObjC swizzling) for Sideloadly/non-jailbroken iOS.
+// Note: Minimal crash-free stealth layer (AnoSDK report suppression + FS/env cloaking only).
 
 #import <Foundation/Foundation.h>
-#import <mach-o/dyld.h>
-#import <dlfcn.h>
-#import <objc/runtime.h>
-#import <pthread.h>
 #import <sys/stat.h>
 #import <unistd.h>
 #include <cstring>
@@ -15,18 +11,6 @@
 
 extern "C" {
 #include "fishhook.h"
-}
-
-// ============================================================================
-// 1. STEALTH LAYER (dyld cloaking, FS cloaking, AnoSDK suppression, URL filter)
-// ============================================================================
-
-static bool is_hidden_image_name(const char *name) {
-    if (!name) return false;
-    return strcasestr(name, "AovVisionStealth") != nullptr ||
-           strcasestr(name, "Substrate") != nullptr ||
-           strcasestr(name, "ElleKit") != nullptr ||
-           strcasestr(name, "Frida") != nullptr;
 }
 
 static bool is_hidden_fs_path(const char *path) {
@@ -39,19 +23,6 @@ static bool is_hidden_fs_path(const char *path) {
         if (strncmp(path, p, strlen(p)) == 0) return true;
     }
     return false;
-}
-
-static uint32_t (*orig_dyld_image_count)(void) = nullptr;
-static const char *(*orig_dyld_get_image_name)(uint32_t) = nullptr;
-
-// Fast, zero-allocation image name masking (preserves dyld index count stability)
-static const char *hook_dyld_get_image_name(uint32_t idx) {
-    auto fn = orig_dyld_get_image_name ? orig_dyld_get_image_name : _dyld_get_image_name;
-    const char *name = fn(idx);
-    if (is_hidden_image_name(name)) {
-        return "/usr/lib/libSystem.B.dylib";
-    }
-    return name;
 }
 
 static int (*orig_access)(const char *, int) = nullptr;
@@ -118,51 +89,15 @@ static void install_anogs_hooks(void) {
     rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 }
 
-// --- NSURLSession Telemetry Filter ---
-static bool is_telemetry_url(NSURL *url) {
-    if (!url || !url.host) return false;
-    NSString *host = url.host.lowercaseString;
-    return [host containsString:@"crashsight"] ||
-           [host containsString:@"tdatamaster"] ||
-           [host containsString:@"anogs"] ||
-           [host containsString:@"bugly"];
-}
-
-static IMP orig_dataTaskWithRequest = nullptr;
-static NSURLSessionDataTask *hook_dataTaskWithRequest(id self, SEL _cmd, NSURLRequest *req,
-                                                      void (^completion)(NSData *, NSURLResponse *, NSError *)) {
-    using Fn = NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
-    if (req && is_telemetry_url(req.URL)) {
-        NSURLRequest *sinkReq = [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:1/"]];
-        return ((Fn)orig_dataTaskWithRequest)(self, _cmd, sinkReq, completion);
-    }
-    return ((Fn)orig_dataTaskWithRequest)(self, _cmd, req, completion);
-}
-
-static void install_url_filter(void) {
-    Class cls = [NSURLSession class];
-    Method m = class_getInstanceMethod(cls, @selector(dataTaskWithRequest:completionHandler:));
-    if (m) {
-        orig_dataTaskWithRequest = method_setImplementation(m, (IMP)hook_dataTaskWithRequest);
-    }
-}
-
-// ============================================================================
-// 2. CONSTRUCTOR ENTRYPOINT
-// ============================================================================
-
 __attribute__((constructor))
 static void aov_stealth_init(void) {
     struct rebinding stealth_rebindings[] = {
-        { "_dyld_get_image_name", (void *)hook_dyld_get_image_name, (void **)&orig_dyld_get_image_name },
-        { "access",               (void *)hook_access,               (void **)&orig_access },
-        { "stat",                 (void *)hook_stat,                 (void **)&orig_stat },
-        { "lstat",                (void *)hook_lstat,                (void **)&orig_lstat },
-        { "getenv",               (void *)hook_getenv,               (void **)&orig_getenv },
+        { "access", (void *)hook_access, (void **)&orig_access },
+        { "stat",   (void *)hook_stat,   (void **)&orig_stat },
+        { "lstat",  (void *)hook_lstat,  (void **)&orig_lstat },
+        { "getenv", (void *)hook_getenv, (void **)&orig_getenv },
     };
     rebind_symbols(stealth_rebindings, sizeof(stealth_rebindings) / sizeof(stealth_rebindings[0]));
-
-    install_url_filter();
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
