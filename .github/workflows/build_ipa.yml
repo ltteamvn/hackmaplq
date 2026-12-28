@@ -1,11 +1,14 @@
 name: Build & Repack Liên Quân 1.64.1.14 IPA
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: "Direct URL to DECRYPTED (cryptid=0) Garena Liên Quân Mobile 1.64.1.14 .ipa"
-        required: true
+        description: "Direct URL to DECRYPTED (cryptid=0) Garena Liên Quân Mobile 1.64.1.14 .ipa (leave empty to build .dylib only)"
+        required: false
+        default: ""
         type: string
       use_il2cppdumper:
         description: "Auto-run Il2CppDumper to populate offsets.h (true/false)"
@@ -20,7 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools (cmake, ninja, unzip, zip)
+      - name: Install build tools (cmake, ninja)
         run: |
           brew install cmake ninja || true
 
@@ -45,7 +48,8 @@ jobs:
           git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
           clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib/insert_dylib_bin
 
-      - name: Download & extract decrypted IPA
+      - name: Download & extract decrypted IPA (if ipa_url provided)
+        if: ${{ inputs.ipa_url != '' }}
         run: |
           mkdir -p /tmp/ipa_work
           curl -L --fail "${{ inputs.ipa_url }}" -o /tmp/ipa_work/input.ipa
@@ -53,8 +57,8 @@ jobs:
           python3 dump_rva.py --uf /tmp/ipa_work/extracted/Payload/kgvn.app/Frameworks/UnityFramework.framework/UnityFramework \
                               --meta /tmp/ipa_work/extracted/Payload/kgvn.app/Data/Managed/Metadata/global-metadata.dat
 
-      - name: Populate offsets.h via Il2CppDumper (optional)
-        if: ${{ inputs.use_il2cppdumper == true }}
+      - name: Populate offsets.h via Il2CppDumper (if IPA extracted)
+        if: ${{ inputs.ipa_url != '' && inputs.use_il2cppdumper != false }}
         continue-on-error: true
         run: |
           curl -L --fail "https://github.com/Perfare/Il2CppDumper/releases/latest/download/Il2CppDumper-mac-x64.zip" -o /tmp/il2cppdumper.zip || true
@@ -82,7 +86,8 @@ jobs:
             Tweak.mm -o AovVisionStealth.dylib
           ldid -S AovVisionStealth.dylib || codesign -f -s - AovVisionStealth.dylib || true
 
-      - name: Inject dylib & repack IPA
+      - name: Inject dylib & repack IPA (if ipa_url provided)
+        if: ${{ inputs.ipa_url != '' }}
         run: |
           APP_DIR="/tmp/ipa_work/extracted/Payload/kgvn.app"
           mkdir -p "$APP_DIR/Frameworks"
@@ -96,11 +101,12 @@ jobs:
           cd /tmp/ipa_work/extracted
           zip -qr /tmp/kgvn_1.64.1.14_maphack_stealth.ipa Payload
 
-      - name: Upload repackaged IPA & dylib
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kgvn-1.64.1.14-maphack-stealth
           path: |
-            /tmp/kgvn_1.64.1.14_maphack_stealth.ipa
             AovVisionStealth.dylib
             offsets.h
+            /tmp/kgvn_1.64.1.14_maphack_stealth.ipa
+          if-no-files-found: warn
