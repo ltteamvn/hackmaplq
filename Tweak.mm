@@ -275,10 +275,16 @@ static void install_anogs_hooks(void) {
 
 static void (*orig_exit)(int) = nullptr;
 static void hook_exit(int code) {
-    // Neutralize background anti-tamper / sideload kill-switches (e.g. exit(1) on pthread)
     if (!pthread_main_np()) {
         pthread_exit(nullptr);
     }
+    char msg[128];
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
+    snprintf(msg, sizeof(msg), "main exit(%d) from %s + 0x%llx", code,
+             d.dli_fname ? d.dli_fname : "?",
+             d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
+    write_crash_report(msg, nullptr, nullptr);
     (orig_exit ? orig_exit : exit)(code);
 }
 
@@ -287,6 +293,13 @@ static void hook__exit(int code) {
     if (!pthread_main_np()) {
         pthread_exit(nullptr);
     }
+    char msg[128];
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
+    snprintf(msg, sizeof(msg), "main _exit(%d) from %s + 0x%llx", code,
+             d.dli_fname ? d.dli_fname : "?",
+             d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
+    write_crash_report(msg, nullptr, nullptr);
     (orig__exit ? orig__exit : _exit)(code);
 }
 
