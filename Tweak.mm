@@ -11,6 +11,7 @@
 #import <fcntl.h>
 #import <signal.h>
 #import <sys/stat.h>
+#import <sys/ucontext.h>
 #import <unistd.h>
 #include <atomic>
 #include <cstdio>
@@ -33,7 +34,7 @@ static void init_log_path(void) {
     }
 }
 
-static void write_crash_report(const char *reason, siginfo_t *info) {
+static void write_crash_report(const char *reason, siginfo_t *info, void *uap) {
     if (g_log_path[0] == '\0') return;
     int fd = open(g_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
@@ -47,28 +48,31 @@ static void write_crash_report(const char *reason, siginfo_t *info) {
     }
     write(fd, buf, (size_t)len);
 
-    // Log base addresses for symbolication
-    uint32_t cnt = _dyld_image_count();
-    for (uint32_t i = 0; i < cnt; ++i) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && (strstr(name, "UnityFramework") || strstr(name, "/anogs") ||
-                     strstr(name, "/anort") || strstr(name, "AovVisionStealth") ||
-                     strstr(name, "/kgvn"))) {
-            const struct mach_header *hdr = _dyld_get_image_header(i);
-            int n = snprintf(buf, sizeof(buf), "IMG %p %s\n", hdr, name);
-            write(fd, buf, (size_t)n);
-        }
+    if (uap) {
+        ucontext_t *uc = (ucontext_t *)uap;
+        uint64_t pc = uc->uc_mcontext->__ss.__pc;
+        uint64_t lr = uc->uc_mcontext->__ss.__lr;
+        Dl_info dpc{}, dlr{};
+        dladdr((void *)pc, &dpc);
+        dladdr((void *)lr, &dlr);
+        int n = snprintf(buf, sizeof(buf),
+                         "PC: 0x%llx (%s + 0x%llx)\nLR: 0x%llx (%s + 0x%llx)\n",
+                         pc, dpc.dli_fname ? dpc.dli_fname : "?",
+                         dpc.dli_fbase ? (pc - (uint64_t)dpc.dli_fbase) : 0ULL,
+                         lr, dlr.dli_fname ? dlr.dli_fname : "?",
+                         dlr.dli_fbase ? (lr - (uint64_t)dlr.dli_fbase) : 0ULL);
+        write(fd, buf, (size_t)n);
     }
 
-    void *frames[32];
-    int nframes = backtrace(frames, 32);
+    void *frames[24];
+    int nframes = backtrace(frames, 24);
     write(fd, "--- Backtrace ---\n", 18);
     backtrace_symbols_fd(frames, nframes, fd);
     close(fd);
 }
 
 static void crash_signal_handler(int sig, siginfo_t *info, void *uap) {
-    write_crash_report("Fatal Signal", info);
+    write_crash_report("Fatal Signal", info, uap);
     struct sigaction *prev = (sig >= 0 && sig < 32) ? &g_prev_sig[sig] : nullptr;
     if (prev && (prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction) {
         prev->sa_sigaction(sig, info, uap);
@@ -112,7 +116,7 @@ static void install_crash_and_hang_logger(void) {
             sleep(6);
             uint64_t after = g_main_heartbeat.load(std::memory_order_relaxed);
             if (after == before) {
-                write_crash_report("Main-Thread Hang (>6s)", nullptr);
+                write_crash_report("Main-Thread Hang (>6s)", nullptr, nullptr);
             }
         }
     });
