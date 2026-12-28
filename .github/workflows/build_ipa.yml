@@ -1,0 +1,106 @@
+name: Build & Repack Liên Quân 1.64.1.14 IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct URL to DECRYPTED (cryptid=0) Garena Liên Quân Mobile 1.64.1.14 .ipa"
+        required: true
+        type: string
+      use_il2cppdumper:
+        description: "Auto-run Il2CppDumper to populate offsets.h (true/false)"
+        required: false
+        default: "true"
+        type: boolean
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools (cmake, ninja, unzip, zip)
+        run: |
+          brew install cmake ninja || true
+
+      - name: Build Dobby (arm64-apple-ios)
+        run: |
+          git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/Dobby
+          cmake -S /tmp/Dobby -B /tmp/Dobby/build-ios \
+            -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DDOBBY_BUILD_EXAMPLE=OFF \
+            -DDOBBY_BUILD_TEST=OFF \
+            -DBuildShared=OFF
+          cmake --build /tmp/Dobby/build-ios
+          mkdir -p libs include
+          cp /tmp/Dobby/build-ios/libdobby.a libs/
+          cp /tmp/Dobby/include/dobby.h include/
+
+      - name: Build insert_dylib
+        run: |
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib
+          clang -O2 /tmp/insert_dylib/insert_dylib/main.c -o /tmp/insert_dylib/insert_dylib_bin
+
+      - name: Download & extract decrypted IPA
+        run: |
+          mkdir -p /tmp/ipa_work
+          curl -L --fail "${{ inputs.ipa_url }}" -o /tmp/ipa_work/input.ipa
+          unzip -q /tmp/ipa_work/input.ipa -d /tmp/ipa_work/extracted
+          python3 dump_rva.py --uf /tmp/ipa_work/extracted/Payload/kgvn.app/Frameworks/UnityFramework.framework/UnityFramework \
+                              --meta /tmp/ipa_work/extracted/Payload/kgvn.app/Data/Managed/Metadata/global-metadata.dat
+
+      - name: Populate offsets.h via Il2CppDumper (optional)
+        if: ${{ inputs.use_il2cppdumper == true }}
+        continue-on-error: true
+        run: |
+          curl -L --fail "https://github.com/Perfare/Il2CppDumper/releases/latest/download/Il2CppDumper-mac-x64.zip" -o /tmp/il2cppdumper.zip || true
+          if [ -f /tmp/il2cppdumper.zip ]; then
+            unzip -q /tmp/il2cppdumper.zip -d /tmp/il2cppdumper
+            chmod +x /tmp/il2cppdumper/Il2CppDumper
+            /tmp/il2cppdumper/Il2CppDumper \
+              /tmp/ipa_work/extracted/Payload/kgvn.app/Frameworks/UnityFramework.framework/UnityFramework \
+              /tmp/ipa_work/extracted/Payload/kgvn.app/Data/Managed/Metadata/global-metadata.dat \
+              /tmp/il2cpp_out || true
+            if [ -f /tmp/il2cpp_out/script.json ]; then
+              python3 dump_rva.py --script-json /tmp/il2cpp_out/script.json --out offsets.h
+            fi
+          fi
+
+      - name: Compile AovVisionStealth.dylib (arm64)
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang++ -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=13.0 \
+            -std=c++17 -fobjc-arc -O2 -shared -DUSE_DOBBY \
+            -I./include -I. \
+            -framework Foundation -framework UIKit \
+            libs/libdobby.a \
+            -install_name @executable_path/Frameworks/AovVisionStealth.dylib \
+            Tweak.mm -o AovVisionStealth.dylib
+          ldid -S AovVisionStealth.dylib || codesign -f -s - AovVisionStealth.dylib || true
+
+      - name: Inject dylib & repack IPA
+        run: |
+          APP_DIR="/tmp/ipa_work/extracted/Payload/kgvn.app"
+          mkdir -p "$APP_DIR/Frameworks"
+          cp AovVisionStealth.dylib "$APP_DIR/Frameworks/"
+          /tmp/insert_dylib/insert_dylib_bin --strip-codesig --all-yes \
+            @executable_path/Frameworks/AovVisionStealth.dylib \
+            "$APP_DIR/kgvn" "$APP_DIR/kgvn"
+          rm -rf "$APP_DIR/_CodeSignature" "$APP_DIR/SC_Info"
+          find "$APP_DIR/Frameworks" -name "SC_Info" -exec rm -rf {} + || true
+          find "$APP_DIR/Frameworks" -name "_CodeSignature" -exec rm -rf {} + || true
+          cd /tmp/ipa_work/extracted
+          zip -qr /tmp/kgvn_1.64.1.14_maphack_stealth.ipa Payload
+
+      - name: Upload repackaged IPA & dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: kgvn-1.64.1.14-maphack-stealth
+          path: |
+            /tmp/kgvn_1.64.1.14_maphack_stealth.ipa
+            AovVisionStealth.dylib
+            offsets.h

@@ -1,0 +1,9 @@
+Package: com.local.aovvisionstealth
+Name: AovVisionStealth
+Version: 1.64.1.14
+Architecture: iphoneos-arm64
+Description: Client-side 5v5 view/minimap/fog-of-war override with AnoSDK & dyld stealth for com.garena.game.kgvn 1.64.1.14
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate
