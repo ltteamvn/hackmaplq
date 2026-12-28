@@ -1,7 +1,8 @@
 // Language: Objective-C++ (C++17)
 // Filename: Tweak.mm
 // Target: Garena Liên Quân Mobile (com.garena.game.kgvn) v1.64.1.14 arm64
-// Note: Minimal crash-free stealth layer + on-device crash/hang logger with Copy popup.
+// Note: Zero-__TEXT-patch maphack via writable __DATA vtable hook (LVActorLinker::OnFrameSyncEnd)
+//       + minimal fishhook stealth + on-device crash logger.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -23,7 +24,6 @@ extern "C" {
 }
 
 static char g_log_path[1024] = {0};
-static std::atomic<uint64_t> g_main_heartbeat{0};
 static struct sigaction g_prev_sig[32];
 
 static void init_log_path(void) {
@@ -40,7 +40,7 @@ static void write_crash_report(const char *reason, siginfo_t *info, void *uap) {
     if (fd < 0) return;
 
     char buf[1024];
-    int len = snprintf(buf, sizeof(buf), "=== AOV CRASH/HANG REPORT ===\nReason: %s\n", reason);
+    int len = snprintf(buf, sizeof(buf), "=== AOV CRASH REPORT ===\nReason: %s\n", reason);
     if (info) {
         len += snprintf(buf + len, sizeof(buf) - len,
                         "Signal: %d | Code: %d | FaultAddr: %p\n",
@@ -84,19 +84,8 @@ static void crash_signal_handler(int sig, siginfo_t *info, void *uap) {
     }
 }
 
-static void on_uncaught_ns_exception(NSException *ex) {
-    if (g_log_path[0] == '\0') return;
-    NSString *msg = [NSString stringWithFormat:
-        @"=== AOV OBJC EXCEPTION ===\nName: %@\nReason: %@\nStack:\n%@\n",
-        ex.name, ex.reason, [ex.callStackSymbols componentsJoinedByString:@"\n"]];
-    [msg writeToFile:[NSString stringWithUTF8String:g_log_path]
-          atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
-
-static void install_crash_and_hang_logger(void) {
+static void install_crash_logger(void) {
     init_log_path();
-    NSSetUncaughtExceptionHandler(&on_uncaught_ns_exception);
-
     struct sigaction sa{};
     sa.sa_sigaction = crash_signal_handler;
     sa.sa_flags = SA_SIGINFO;
@@ -106,22 +95,6 @@ static void install_crash_and_hang_logger(void) {
         sigaction(s, &sa, &g_prev_sig[s]);
     }
 
-    // Main-thread freeze watchdog (logs if main thread stalls > 6s)
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-        while (true) {
-            uint64_t before = g_main_heartbeat.load(std::memory_order_relaxed);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                g_main_heartbeat.fetch_add(1, std::memory_order_relaxed);
-            });
-            sleep(6);
-            uint64_t after = g_main_heartbeat.load(std::memory_order_relaxed);
-            if (after == before) {
-                write_crash_report("Main-Thread Hang (>6s)", nullptr, nullptr);
-            }
-        }
-    });
-
-    // Show previous crash log popup on launch if one was recorded
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (g_log_path[0] == '\0') return;
         NSString *path = [NSString stringWithUTF8String:g_log_path];
@@ -141,7 +114,7 @@ static void install_crash_and_hang_logger(void) {
         if (!rootVC) return;
 
         NSString *preview = content.length > 1800 ? [content substringToIndex:1800] : content;
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"AOV Crash/Hang Log"
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"AOV Crash Log"
                                                                        message:preview
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"Copy Log" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -152,6 +125,80 @@ static void install_crash_and_hang_logger(void) {
             [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
         }]];
         [rootVC presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+// ============================================================================
+// ZERO-__TEXT-PATCH MAPHACK (WRITABLE __DATA VTABLE HOOK ONLY)
+// ============================================================================
+
+static uintptr_t g_uf_base = 0;
+static void (*orig_OnFrameSyncEnd)(void *self, int dt, void *method) = nullptr;
+static void (*fn_LVActorLinker_SetVisible)(void *self, int camp, bool visible, bool force, void *method) = nullptr;
+static void (*fn_FogOfWar_DisableShaderFog)(void *self, void *method) = nullptr;
+static std::atomic<uint32_t> g_fog_tick{0};
+
+static void hook_LVActorLinker_OnFrameSyncEnd(void *self, int dt, void *method) {
+    if (orig_OnFrameSyncEnd) {
+        orig_OnFrameSyncEnd(self, dt, method);
+    }
+    if (!self) return;
+
+    // Only force visibility for Heroes (LActorRoot->ActorType == 0)
+    void *actorRoot = *reinterpret_cast<void **>(reinterpret_cast<uint8_t *>(self) + 0x20);
+    if (actorRoot) {
+        int32_t actorType = *reinterpret_cast<int32_t *>(reinterpret_cast<uint8_t *>(actorRoot) + 0x68);
+        if (actorType == 0 && fn_LVActorLinker_SetVisible) {
+            fn_LVActorLinker_SetVisible(self, 1, true, false, nullptr);
+            fn_LVActorLinker_SetVisible(self, 2, true, false, nullptr);
+        }
+    }
+
+    if ((g_fog_tick.fetch_add(1, std::memory_order_relaxed) % 60) == 0 && fn_FogOfWar_DisableShaderFog) {
+        fn_FogOfWar_DisableShaderFog(nullptr, nullptr);
+    }
+}
+
+static uintptr_t find_unity_base(void) {
+    uint32_t cnt = _dyld_image_count();
+    for (uint32_t i = 0; i < cnt; ++i) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "UnityFramework.framework/UnityFramework")) {
+            return reinterpret_cast<uintptr_t>(_dyld_get_image_header(i));
+        }
+    }
+    return 0;
+}
+
+static void install_data_vtable_hook(void) {
+    static constexpr uint64_t RVA_LVActorLinker_TypeInfo      = 0xd0bd860;
+    static constexpr uint64_t RVA_LVActorLinker_OnFrameSync   = 0x4a368f0;
+    static constexpr uint64_t RVA_LVActorLinker_SetVisible    = 0x4a3836c;
+    static constexpr uint64_t RVA_FogOfWar_DisableShaderFog   = 0x6e69d00;
+
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        while (true) {
+            if (!g_uf_base) g_uf_base = find_unity_base();
+            if (g_uf_base) {
+                uintptr_t klass = *reinterpret_cast<uintptr_t *>(g_uf_base + RVA_LVActorLinker_TypeInfo);
+                if (klass) {
+                    uintptr_t target = g_uf_base + RVA_LVActorLinker_OnFrameSync;
+                    for (size_t off = 0x100; off < 0x400; off += sizeof(uintptr_t)) {
+                        uintptr_t *slot = reinterpret_cast<uintptr_t *>(klass + off);
+                        if (*slot == target) {
+                            orig_OnFrameSyncEnd = reinterpret_cast<decltype(orig_OnFrameSyncEnd)>(target);
+                            fn_LVActorLinker_SetVisible = reinterpret_cast<decltype(fn_LVActorLinker_SetVisible)>(
+                                g_uf_base + RVA_LVActorLinker_SetVisible);
+                            fn_FogOfWar_DisableShaderFog = reinterpret_cast<decltype(fn_FogOfWar_DisableShaderFog)>(
+                                g_uf_base + RVA_FogOfWar_DisableShaderFog);
+                            *slot = reinterpret_cast<uintptr_t>(&hook_LVActorLinker_OnFrameSyncEnd);
+                            return; // Hooked cleanly in writable __DATA!
+                        }
+                    }
+                }
+            }
+            sleep(2);
+        }
     });
 }
 
@@ -225,7 +272,7 @@ static void install_anogs_hooks(void) {
 
 __attribute__((constructor))
 static void aov_stealth_init(void) {
-    install_crash_and_hang_logger();
+    install_crash_logger();
 
     struct rebinding stealth_rebindings[] = {
         { "access", (void *)hook_access, (void **)&orig_access },
@@ -238,5 +285,6 @@ static void aov_stealth_init(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         install_anogs_hooks();
+        install_data_vtable_hook();
     });
 }
