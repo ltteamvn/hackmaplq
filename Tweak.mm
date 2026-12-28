@@ -216,7 +216,7 @@ static uintptr_t find_unity_base(void) {
 }
 
 static void install_data_vtable_hook(void) {
-    static constexpr uint64_t RVA_LVActorLinker_TypeInfo      = 0xd0bd860;
+    static constexpr uint64_t kTypeInfoRVAs[] = { 0xd0bdde0, 0xd0bd860, 0xd0bfe28 };
     static constexpr uint64_t RVA_LVActorLinker_OnFrameSync   = 0x4a368f0;
     static constexpr uint64_t RVA_LVActorLinker_SetVisible    = 0x4a3836c;
     static constexpr uint64_t RVA_FogOfWar_DisableShaderFog   = 0x6e69d00;
@@ -225,21 +225,21 @@ static void install_data_vtable_hook(void) {
         while (true) {
             if (!g_uf_base) g_uf_base = find_unity_base();
             if (g_uf_base) {
-                uintptr_t klass = *reinterpret_cast<uintptr_t *>(g_uf_base + RVA_LVActorLinker_TypeInfo);
-                // Uninitialized IL2CPP TypeInfo holds a 32-bit metadata token (e.g. 0x20015741);
-                // wait until it becomes a real 64-bit Il2CppClass* pointer (> 0x100000000).
-                if (klass > 0x100000000ULL) {
-                    uintptr_t target = g_uf_base + RVA_LVActorLinker_OnFrameSync;
-                    for (size_t off = 0x100; off < 0x400; off += sizeof(uintptr_t)) {
-                        uintptr_t *slot = reinterpret_cast<uintptr_t *>(klass + off);
-                        if (*slot == target) {
-                            orig_OnFrameSyncEnd = reinterpret_cast<decltype(orig_OnFrameSyncEnd)>(target);
-                            fn_LVActorLinker_SetVisible = reinterpret_cast<decltype(fn_LVActorLinker_SetVisible)>(
-                                g_uf_base + RVA_LVActorLinker_SetVisible);
-                            fn_FogOfWar_DisableShaderFog = reinterpret_cast<decltype(fn_FogOfWar_DisableShaderFog)>(
-                                g_uf_base + RVA_FogOfWar_DisableShaderFog);
-                            *slot = reinterpret_cast<uintptr_t>(&hook_LVActorLinker_OnFrameSyncEnd);
-                            return; // Hooked cleanly in writable __DATA!
+                uintptr_t target = g_uf_base + RVA_LVActorLinker_OnFrameSync;
+                for (uint64_t ti_rva : kTypeInfoRVAs) {
+                    uintptr_t klass = *reinterpret_cast<uintptr_t *>(g_uf_base + ti_rva);
+                    if (klass > 0x100000000ULL) {
+                        for (size_t off = 0x100; off < 0x400; off += sizeof(uintptr_t)) {
+                            uintptr_t *slot = reinterpret_cast<uintptr_t *>(klass + off);
+                            if (*slot == target) {
+                                orig_OnFrameSyncEnd = reinterpret_cast<decltype(orig_OnFrameSyncEnd)>(target);
+                                fn_LVActorLinker_SetVisible = reinterpret_cast<decltype(fn_LVActorLinker_SetVisible)>(
+                                    g_uf_base + RVA_LVActorLinker_SetVisible);
+                                fn_FogOfWar_DisableShaderFog = reinterpret_cast<decltype(fn_FogOfWar_DisableShaderFog)>(
+                                    g_uf_base + RVA_FogOfWar_DisableShaderFog);
+                                *slot = reinterpret_cast<uintptr_t>(&hook_LVActorLinker_OnFrameSyncEnd);
+                                return; // Hooked cleanly in writable __DATA!
+                            }
                         }
                     }
                 }
@@ -382,5 +382,6 @@ static void aov_stealth_init(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         install_anogs_hooks();
+        install_data_vtable_hook();
     });
 }
