@@ -51,8 +51,8 @@ static void write_crash_report(const char *reason, siginfo_t *info, void *uap) {
 
     if (uap) {
         ucontext_t *uc = (ucontext_t *)uap;
-        uint64_t pc = uc->uc_mcontext->__ss.__pc;
-        uint64_t lr = uc->uc_mcontext->__ss.__lr;
+        uint64_t pc = uc->uc_mcontext->__ss.__pc & 0x0000007FFFFFFFFFULL;
+        uint64_t lr = uc->uc_mcontext->__ss.__lr & 0x0000007FFFFFFFFFULL;
         Dl_info dpc{}, dlr{};
         dladdr((void *)pc, &dpc);
         dladdr((void *)lr, &dlr);
@@ -364,6 +364,5 @@ static void aov_stealth_init(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         install_anogs_hooks();
-        install_data_vtable_hook();
     });
 }
