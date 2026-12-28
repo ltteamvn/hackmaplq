@@ -97,6 +97,18 @@ static void install_crash_logger(void) {
     for (int s : sigs) {
         sigaction(s, &sa, &g_prev_sig[s]);
     }
+    // Re-arm after CrashSight initializes so our handler stays on top
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        struct sigaction sa2{};
+        sa2.sa_sigaction = crash_signal_handler;
+        sa2.sa_flags = SA_SIGINFO;
+        sigemptyset(&sa2.sa_mask);
+        int s2[] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGTRAP };
+        for (int s : s2) {
+            sigaction(s, &sa2, &g_prev_sig[s]);
+        }
+    });
 
     // Delayed main-thread hang detector (starts after 20s boot, logs if frozen > 5s)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)),
