@@ -272,6 +272,30 @@ static void install_anogs_hooks(void) {
     rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 }
 
+static void (*orig_exit)(int) = nullptr;
+static void hook_exit(int code) {
+    char msg[128];
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
+    snprintf(msg, sizeof(msg), "exit(%d) from %s + 0x%llx", code,
+             d.dli_fname ? d.dli_fname : "?",
+             d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
+    write_crash_report(msg, nullptr, nullptr);
+    (orig_exit ? orig_exit : exit)(code);
+}
+
+static void (*orig__exit)(int) = nullptr;
+static void hook__exit(int code) {
+    char msg[128];
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
+    snprintf(msg, sizeof(msg), "_exit(%d) from %s + 0x%llx", code,
+             d.dli_fname ? d.dli_fname : "?",
+             d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
+    write_crash_report(msg, nullptr, nullptr);
+    (orig__exit ? orig__exit : _exit)(code);
+}
+
 __attribute__((constructor))
 static void aov_stealth_init(void) {
     install_crash_logger();
@@ -281,6 +305,8 @@ static void aov_stealth_init(void) {
         { "stat",   (void *)hook_stat,   (void **)&orig_stat },
         { "lstat",  (void *)hook_lstat,  (void **)&orig_lstat },
         { "getenv", (void *)hook_getenv, (void **)&orig_getenv },
+        { "exit",   (void *)hook_exit,   (void **)&orig_exit },
+        { "_exit",  (void *)hook__exit,  (void **)&orig__exit },
     };
     rebind_symbols(stealth_rebindings, sizeof(stealth_rebindings) / sizeof(stealth_rebindings[0]));
 
