@@ -351,6 +351,28 @@ static void hook__exit(int code) {
 static void noop_objc_void(id self, SEL _cmd) {}
 static BOOL noop_objc_no(id self, SEL _cmd) { return NO; }
 
+static NSString *(*orig_bundleIdentifier)(id self, SEL _cmd) = nullptr;
+static NSString *hook_bundleIdentifier(id self, SEL _cmd) {
+    NSString *realId = orig_bundleIdentifier ? orig_bundleIdentifier(self, _cmd) : nil;
+    if (self == [NSBundle mainBundle]) {
+        Dl_info d{};
+        if (dladdr(__builtin_return_address(0), &d) && d.dli_fname) {
+            if (strstr(d.dli_fname, "anogs") || strstr(d.dli_fname, "anort")) {
+                return @"com.garena.game.kgvn";
+            }
+        }
+    }
+    return realId;
+}
+
+static void install_bundle_id_spoof(void) {
+    Method m = class_getInstanceMethod([NSBundle class], @selector(bundleIdentifier));
+    if (m) {
+        orig_bundleIdentifier = (decltype(orig_bundleIdentifier))method_getImplementation(m);
+        method_setImplementation(m, (IMP)hook_bundleIdentifier);
+    }
+}
+
 static void disable_crashsight_upload(void) {
     Class uploadOp = objc_getClass("CSUploadOperation");
     if (uploadOp) {
@@ -366,7 +388,9 @@ static void disable_crashsight_upload(void) {
 
 __attribute__((constructor))
 static void aov_stealth_init(void) {
+    NSLog(@"[AovVisionStealth] loaded (v2 - __DATA vtable + bundleID spoof)");
     install_crash_logger();
+    install_bundle_id_spoof();
     disable_crashsight_upload();
 
     struct rebinding stealth_rebindings[] = {
