@@ -199,9 +199,8 @@ static void hook_LVActorLinker_OnFrameSyncEnd(void *self, int dt, void *method) 
         }
     }
 
-    if ((tick % 60) == 0 && fn_FogOfWar_DisableShaderFog) {
-        fn_FogOfWar_DisableShaderFog(nullptr, nullptr);
-    }
+    // Avoid calling DisableShaderFogFunction(nullptr, nullptr) if instance method requires valid self;
+    // static patch at EnableShaderFogFunction handles fog safely.
 }
 
 static uintptr_t find_unity_base(void) {
@@ -225,6 +224,11 @@ static void install_data_vtable_hook(void) {
         while (true) {
             if (!g_uf_base) g_uf_base = find_unity_base();
             if (g_uf_base) {
+                // If UnityFramework already has static patch_unity.py applied at 0x4a384bc, skip redundant vtable hook.
+                uint32_t insn_4a384bc = *reinterpret_cast<uint32_t *>(g_uf_base + 0x4a384bc);
+                if (insn_4a384bc == 0x1490c5f1U) {
+                    return;
+                }
                 uintptr_t target = g_uf_base + RVA_LVActorLinker_OnFrameSync;
                 for (uint64_t ti_rva : kTypeInfoRVAs) {
                     uintptr_t klass = *reinterpret_cast<uintptr_t *>(g_uf_base + ti_rva);
@@ -397,6 +401,7 @@ static void aov_stealth_init(void) {
     install_crash_logger();
     install_bundle_id_spoof();
     disable_crashsight_upload();
+    install_anogs_hooks();
 
     struct rebinding stealth_rebindings[] = {
         { "access", (void *)hook_access, (void **)&orig_access },

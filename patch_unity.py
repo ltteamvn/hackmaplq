@@ -13,7 +13,10 @@ import sys
 PATCHES = [
     # (rva, expected_orig_bytes, patch_bytes, description)
     (0x6e69c7c, None, bytes.fromhex("21000014"),         "FogOfWar::EnableShaderFogFunction -> b DisableShaderFogFunction"),
-    (0x4a384bc, bytes.fromhex("17008052"), bytes.fromhex("37008052"), "LVActorLinker::SetVisible false-branch -> mov w23, #1"),
+    (0x6e69c80, None, bytes.fromhex("881240f9a80000b4086940b96800003537008052293a6f1717008052273a6f17"), "Hero-only SetVisible cave (ActorType == 0 -> w23=1, else w23=0)"),
+    (0x4a384bc, bytes.fromhex("17008052"), bytes.fromhex("f1c59014"), "LVActorLinker::SetVisible false-branch -> b hero_only_cave"),
+    (0x9c2d6d0, bytes.fromhex("fd7bbfa9fd030091"), bytes.fromhex("000080d2c0035fd6"), "TDM::TSystem::CheckAppAddress -> mov x0, #0; ret"),
+    (0x9c3820c, bytes.fromhex("ff0302d1f85f04a9"), bytes.fromhex("000080d2c0035fd6"), "TDM::TDataMasterReporter::ProcessThread -> mov x0, #0; ret"),
     (0x9c40518, bytes.fromhex("ffc301d1f65704a9"), bytes.fromhex("000080d2c0035fd6"), "TDM::TDataMasterReportManager::ReportProc2 -> mov x0, #0; ret"),
 ]
 
