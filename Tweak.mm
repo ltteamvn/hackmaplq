@@ -319,13 +319,15 @@ static void install_anogs_hooks(void) {
 
 static void (*orig_exit)(int) = nullptr;
 static void hook_exit(int code) {
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
     if (!pthread_main_np()) {
-        // Sleep forever instead of pthread_exit() to avoid libdispatch SIGTRAP on GCD threads
+        NSLog(@"[AovVisionStealth] blocked bg exit(%d) from %s + 0x%llx", code,
+              d.dli_fname ? d.dli_fname : "?",
+              d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
         while (true) { sleep(3600); }
     }
     char msg[128];
-    Dl_info d{};
-    dladdr(__builtin_return_address(0), &d);
     snprintf(msg, sizeof(msg), "main exit(%d) from %s + 0x%llx", code,
              d.dli_fname ? d.dli_fname : "?",
              d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
@@ -335,12 +337,15 @@ static void hook_exit(int code) {
 
 static void (*orig__exit)(int) = nullptr;
 static void hook__exit(int code) {
+    Dl_info d{};
+    dladdr(__builtin_return_address(0), &d);
     if (!pthread_main_np()) {
+        NSLog(@"[AovVisionStealth] blocked bg _exit(%d) from %s + 0x%llx", code,
+              d.dli_fname ? d.dli_fname : "?",
+              d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
         while (true) { sleep(3600); }
     }
     char msg[128];
-    Dl_info d{};
-    dladdr(__builtin_return_address(0), &d);
     snprintf(msg, sizeof(msg), "main _exit(%d) from %s + 0x%llx", code,
              d.dli_fname ? d.dli_fname : "?",
              d.dli_fbase ? ((uint64_t)__builtin_return_address(0) - (uint64_t)d.dli_fbase) : 0ULL);
@@ -405,7 +410,6 @@ static void aov_stealth_init(void) {
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        install_anogs_hooks();
         install_data_vtable_hook();
     });
 }
